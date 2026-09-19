@@ -117,6 +117,7 @@ Running 5 tests...
 ✓ correct_citation: Expected ['RB-012'], Got ['RB-012']
 
 [5/5] What's our policy for communicating...
+
 ✓ correct_citation: Expected ['RB-011'], Got ['RB-011']
 
 ======================================================================
@@ -126,26 +127,26 @@ SUMMARY
 Score: 5/5 (100%)
 
 ✓ Q1: checkout-api is running hot on CPU - what should I...
-   Expected: ['RB-001']
-   Got:      ['RB-001']
-   Confidence: high
+    Expected: ['RB-001']
+    Got:      ['RB-001']
+    Confidence: high
 
 ✓ Q2: We're seeing 'too many connections' errors on chec...
-   Expected: ['RB-002']
-   Got:      ['RB-002']
-   Confidence: high
+    Expected: ['RB-002']
+    Got:      ['RB-002']
+    Confidence: high
 
 ✓ Q3: How do I safely roll back checkout-api to a previo...
-   Expected: ['RB-005']
-   Got:      ['RB-005']
-   Confidence: high
+    Expected: ['RB-005']
+    Got:      ['RB-005']
+    Confidence: high
 
 ✓ Q4: We had a checkout-api incident on 2026-08-10 - wha...
-   Expected: ['RB-012']
-   Got:      ['RB-012']
-   Confidence: high
+    Expected: ['RB-012']
+    Got:      ['RB-012']
+    Confidence: high
 
 ✓ Q5: What's our policy for communicating an incident to...
-   Expected: ['RB-011']
-   Got:      ['RB-011']
-   Confidence: high
+    Expected: ['RB-011']
+    Got:      ['RB-011']
+    Confidence: high
