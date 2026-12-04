@@ -1,114 +1,265 @@
-# Runbook RAG Agent
+<div align="center">
 
-A lightweight Python Retrieval-Augmented Generation (RAG) agent that answers operational questions using a Markdown-based SRE/DevOps runbook knowledge base. It retrieves relevant runbooks with semantic similarity and uses a Groq-hosted LLM to generate a grounded, structured response with document citations.
+# Runbook RAG
 
-> **Project status:** Proof of concept. The current implementation is intentionally simple and uses in-memory embeddings rather than a persistent vector database.
+### Operational knowledge, retrieved when incidents happen.
 
-## How it works
+A lightweight **Retrieval-Augmented Generation (RAG)** agent that searches SRE/DevOps runbooks and uses an LLM to turn relevant operational knowledge into structured answers with runbook references.
 
-1. Load Markdown files matching `runbooks/RB-*.md`.
-2. Generate document embeddings with `sentence-transformers/all-MiniLM-L6-v2`.
-3. Embed the user's question.
-4. Rank all runbooks using cosine similarity and select the top five.
-5. Include up to 800 characters from each retrieved document in the LLM context.
-6. Ask the configured Groq model to return a JSON response.
-7. Filter returned citation IDs so they can only refer to documents included in the retrieved context.
+<p>
+  <img src="https://img.shields.io/badge/Python-3.8%2B-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.8+"/>
+  <img src="https://img.shields.io/badge/RAG-Semantic%20Retrieval-6C5CE7?style=for-the-badge" alt="Semantic retrieval"/>
+  <img src="https://img.shields.io/badge/LLM-Groq-F55036?style=for-the-badge" alt="Groq"/>
+  <img src="https://img.shields.io/badge/Knowledge%20Base-12%20Runbooks-0F9D8A?style=for-the-badge" alt="12 runbooks"/>
+  <img src="https://img.shields.io/badge/Stage-Proof%20of%20Concept-orange?style=for-the-badge" alt="Proof of concept"/>
+</p>
+
+[Quick start](#-quick-start) · [Architecture](#-architecture) · [Runbooks](#-runbook-library) · [Evaluation](#-evaluation) · [Roadmap](#-roadmap)
+
+</div>
+
+---
+
+## The idea
+
+Operational knowledge is most useful when it is available at the moment an engineer needs it.
+
+Runbook RAG provides a small, understandable pipeline:
+
+- Ask a question in natural language.
+- Retrieve the most relevant operational runbooks.
+- Give the retrieved material to an LLM as context.
+- Return an answer with references to the runbooks selected for that question.
+
+It is a **runbook retrieval and answer-generation proof of concept**, not a monitoring system or an autonomous remediation engine.
+
+## At a glance
+
+| <div align="center">12</div> | <div align="center">5</div> | <div align="center">1</div> |
+|:---:|:---:|:---:|
+| **Markdown runbooks** | **Top documents retrieved** | **Interactive CLI** |
+| Operational knowledge base | Per question | Simple local interface |
+
+| Component | Technology |
+|---|---|
+| Language | Python |
+| Embeddings | `sentence-transformers/all-MiniLM-L6-v2` |
+| Similarity | Cosine similarity with NumPy |
+| LLM provider | Groq |
+| Default model | `openai/gpt-oss-120b` |
+| Knowledge source | Markdown runbooks |
+| Interface | Command-line agent |
+
+---
+
+## Architecture
+
+The implementation has two paths that meet at retrieval: the question is embedded at query time, while the runbook corpus is loaded and embedded when the agent starts.
 
 ```mermaid
-flowchart TD
-    A[User question] --> B[all-MiniLM-L6-v2]
-    B --> C[Query embedding]
-    D[Markdown runbooks] --> E[Document loading]
-    E --> F[Document embeddings]
-    C --> G[Cosine similarity search]
-    F --> G
-    G --> H[Top 5 runbooks]
-    H --> I[Build context]
-    I --> J[Groq chat completion]
-    J --> K[Parse JSON response]
-    K --> L[Validate citation IDs]
-    L --> M[Answer, citations, confidence]
+flowchart TB
+    subgraph INPUT["01 · INPUT"]
+        Q["Engineer asks a question"]
+    end
+
+    subgraph KNOWLEDGE["02 · KNOWLEDGE BASE"]
+        MD["12 Markdown runbooks"]
+        LOAD["Load RB-*.md files"]
+        EMBED_DOC["all-MiniLM-L6-v2<br/>Document embeddings"]
+        MD --> LOAD --> EMBED_DOC
+    end
+
+    subgraph RETRIEVAL["03 · RETRIEVAL"]
+        EMBED_Q["Embed the question"]
+        SEARCH["Cosine similarity"]
+        TOP["Top 5 relevant runbooks"]
+        Q --> EMBED_Q --> SEARCH
+        EMBED_DOC --> SEARCH
+        SEARCH --> TOP
+    end
+
+    subgraph GENERATION["04 · ANSWER GENERATION"]
+        CTX["Build context<br/>up to 800 chars per document"]
+        LLM["Groq chat completion"]
+        PARSE["Parse structured JSON"]
+        CHECK["Filter citation IDs<br/>against retrieved documents"]
+        TOP --> CTX --> LLM --> PARSE --> CHECK
+    end
+
+    subgraph OUTPUT["05 · OUTPUT"]
+        A["Operational answer"]
+        C["Runbook references"]
+        CONF["LLM-provided confidence"]
+        CHECK --> A
+        CHECK --> C
+        CHECK --> CONF
+    end
+
+    classDef input fill:#E8F1FF,stroke:#3973C6,color:#16345C
+    classDef knowledge fill:#E8F7F2,stroke:#269A76,color:#124D3B
+    classDef retrieval fill:#F1ECFF,stroke:#8064C9,color:#38276C
+    classDef generation fill:#FFF3E5,stroke:#D58A32,color:#68400F
+    classDef output fill:#EAF6EA,stroke:#4E9B55,color:#214D25
+
+    class Q input
+    class MD,LOAD,EMBED_DOC knowledge
+    class EMBED_Q,SEARCH,TOP retrieval
+    class CTX,LLM,PARSE,CHECK generation
+    class A,C,CONF output
 ```
 
-## Features
+### The request lifecycle
 
-- **Semantic retrieval:** Finds runbooks based on meaning rather than exact keyword matches.
-- **Runbook-grounded answers:** Supplies retrieved operational documentation as context to the LLM.
-- **Citations:** Returns runbook IDs used by the response and filters out IDs that were not retrieved.
-- **Configurable LLM:** Select the Groq model through an environment variable.
-- **Interactive CLI:** Ask operational questions from the terminal.
-- **Evaluation script:** Runs a small set of expected-citation checks.
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Engineer
+    participant Agent as Python RAG Agent
+    participant Index as In-memory Runbook Corpus
+    participant Groq as Groq LLM
 
-## Repository structure
-
-```text
-.
-├── agent.py                 # Corpus loading, retrieval and Groq RAG agent
-├── evaluate.py              # Small citation evaluation suite
-├── requirements.txt         # Python dependencies
-├── .env.example             # Environment variable template
-└── runbooks/
-    ├── RB-001_checkout-api-cpu-troubleshooting.md
-    ├── RB-002_checkout-api-connection-exhaustion.md
-    ├── RB-003_payments-api-cpu-troubleshooting.md
-    ├── RB-004_payments-api-connection-exhaustion.md
-    ├── RB-005_checkout-api-deployment.md
-    ├── RB-006_payments-api-deployment.md
-    ├── RB-007_inventory-api-deployment.md
-    ├── RB-008_database-troubleshooting.md
-    ├── RB-009_monitoring-alerting.md
-    ├── RB-010_oncall-escalation.md
-    ├── RB-011_customer-communication.md
-    └── RB-012_incident-postmortem-2026-08-10.md
+    Engineer->>Agent: Ask an operational question
+    Agent->>Agent: Embed question
+    Agent->>Index: Search by cosine similarity
+    Index-->>Agent: Top 5 runbooks + scores
+    Agent->>Agent: Build context (800 chars per runbook)
+    Agent->>Groq: Prompt + retrieved context
+    Groq-->>Agent: JSON answer + citation IDs + confidence
+    Agent->>Agent: Keep citations from retrieved set
+    Agent-->>Engineer: Answer + references + confidence
 ```
 
-## Requirements
+---
+
+## How retrieval works
+
+<details>
+<summary><strong>1. Load and embed the runbook corpus</strong></summary>
+
+At startup, the agent reads Markdown files matching `runbooks/RB-*.md`. Each runbook is represented by one embedding generated with `all-MiniLM-L6-v2`.
+
+</details>
+
+<details>
+<summary><strong>2. Convert the question into a vector</strong></summary>
+
+The same embedding model converts the user's question into a vector so it can be compared with the runbook vectors.
+
+</details>
+
+<details>
+<summary><strong>3. Rank the runbooks</strong></summary>
+
+The implementation calculates cosine similarity using NumPy and selects the five highest-scoring runbooks.
+
+</details>
+
+<details>
+<summary><strong>4. Generate an answer with retrieved context</strong></summary>
+
+The selected documents are added to the prompt. The current implementation includes up to the first 800 characters of each retrieved runbook and asks Groq to return structured JSON.
+
+</details>
+
+<details>
+<summary><strong>5. Keep citations within the retrieved set</strong></summary>
+
+The agent filters the LLM's citation IDs against the IDs of the documents retrieved for that question. This prevents references to documents that were not supplied to the model, but does not yet verify every answer claim against source passages.
+
+</details>
+
+---
+
+## Runbook library
+
+The knowledge base currently contains 12 operational runbooks across troubleshooting, deployments, monitoring, incident response, and postmortems.
+
+| ID | Runbook | Area |
+|---|---|---|
+| RB-001 | Checkout API CPU troubleshooting | Troubleshooting |
+| RB-002 | Checkout API connection exhaustion | Troubleshooting |
+| RB-003 | Payments API CPU troubleshooting | Troubleshooting |
+| RB-004 | Payments API connection exhaustion | Troubleshooting |
+| RB-005 | Checkout API deployment and rollback | Deployment |
+| RB-006 | Payments API deployment | Deployment |
+| RB-007 | Inventory API deployment | Deployment |
+| RB-008 | Database troubleshooting | Database |
+| RB-009 | Monitoring and alerting | Observability |
+| RB-010 | On-call escalation | Incident response |
+| RB-011 | Customer incident communication | Incident response |
+| RB-012 | Incident postmortem — 2026-08-10 | Postmortem |
+
+### Knowledge domains
+
+```mermaid
+mindmap
+  root((Runbook Library))
+    Troubleshooting
+      CPU
+      Connection exhaustion
+      Database
+    Deployments
+      Checkout
+      Payments
+      Inventory
+      Rollback
+    Operations
+      Monitoring and alerting
+      On-call escalation
+    Incident management
+      Customer communication
+      Postmortem
+```
+
+---
+
+## Quick start
+
+### Prerequisites
 
 - Python 3.8+
-- A Groq API key
 - pip
+- A Groq API key
 
-The embedding model is downloaded by Sentence Transformers on first use, so the first startup requires network access to retrieve the model unless it is already cached.
+> The embedding model is downloaded by Sentence Transformers on first use. The first startup therefore needs network access unless the model is already cached locally.
 
-## Setup
-
-### 1. Clone the repository
+### 1 · Clone
 
 ```bash
 git clone https://github.com/shivamsancc/runbook-RAG.git
 cd runbook-RAG
 ```
 
-### 2. Create and activate a virtual environment
+### 2 · Create a virtual environment
 
-macOS/Linux:
+**macOS / Linux**
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 ```
 
-Windows PowerShell:
+**Windows PowerShell**
 
 ```powershell
 py -m venv .venv
-.venv\\Scripts\\Activate.ps1
+.venv\Scripts\Activate.ps1
 ```
 
-### 3. Install dependencies
+### 3 · Install dependencies
 
 ```bash
 python -m pip install --upgrade pip
 pip install -r requirements.txt
 ```
 
-### 4. Configure environment variables
+### 4 · Configure the environment
 
 ```bash
 cp .env.example .env
 ```
 
-Set your Groq API key and desired model in `.env`:
+Add your credentials and model to `.env`:
 
 ```env
 GROQ_API_KEY=your_groq_api_key
@@ -117,41 +268,27 @@ GROQ_MODEL=openai/gpt-oss-120b
 
 Get an API key from the [Groq Console](https://console.groq.com/).
 
-**Security:** Never commit your real `.env` file, API keys, or other credentials. If a real credential has ever been committed to the repository, revoke or rotate it; deleting it from the latest file does not remove it from Git history.
+**Credential safety:** Never commit a real `.env` file, API key, or other secret. If a real credential has ever been committed, revoke or rotate it; removing it from the latest version does not erase it from Git history.
 
-## Usage
-
-### Start the interactive agent
-
-Run from the repository root:
+### 5 · Ask your first question
 
 ```bash
 python agent.py
 ```
 
-Example question:
+Try asking:
 
 ```text
-You: checkout-api is running hot on CPU - what should I check first?
+checkout-api is running hot on CPU — what should I check first?
 ```
 
-The agent prints the retrieved runbook IDs and similarity scores, then returns an answer, cited document IDs, and a confidence label.
+The agent prints retrieved runbook IDs and similarity scores, then returns its answer, cited document IDs, and confidence label. Type `exit` to quit.
 
-Type `exit` to quit.
+---
 
-### Run the evaluation
+## Example response contract
 
-```bash
-python evaluate.py
-```
-
-The current evaluation suite contains five questions covering CPU troubleshooting, connection exhaustion, rollback procedures, historical incident lookup, and customer communication policy.
-
-The evaluation compares the returned citation ID set with the expected citation ID set. It does **not** currently measure factual correctness, answer completeness, retrieval recall, hallucination rate, or latency. A passing score should therefore be treated as a basic regression check, not proof of production-grade RAG quality.
-
-## Response format
-
-The agent is prompted to return JSON in this shape:
+The agent is prompted to return a JSON object in this shape:
 
 ```json
 {
@@ -161,71 +298,150 @@ The agent is prompted to return JSON in this shape:
 }
 ```
 
-The confidence value is requested from the LLM and is not independently calibrated. Citation filtering verifies that a cited ID is among the retrieved documents; it does not verify that every claim in the answer is supported by that document.
-
-## Current implementation details and limitations
-
-| Area | Current behavior |
+| Field | Meaning |
 |---|---|
-| Document format | Markdown files named `RB-*.md` |
-| Chunking | No chunking; each runbook is embedded as one document |
+| `answer` | Generated operational guidance |
+| `cited_doc_ids` | Runbook IDs selected as citations |
+| `confidence` | Confidence label generated by the LLM |
+
+> **Important:** The confidence value is not calibrated. Citation filtering checks that a cited ID belongs to the retrieved set; it does not prove that every statement in the answer is supported by the cited runbook.
+
+---
+
+## Evaluation
+
+Run the current evaluation suite:
+
+```bash
+python evaluate.py
+```
+
+It contains five fixed questions covering:
+
+- Checkout API CPU troubleshooting
+- Connection exhaustion
+- Safe checkout rollback
+- Historical incident root cause
+- Customer incident communication
+
+The script compares the returned citation ID set with the expected citation ID set.
+
+**What this evaluation tells us:** whether the expected runbook IDs were cited for these five test questions.
+
+**What it does not tell us:** factual correctness, answer completeness, retrieval recall, hallucination rate, groundedness, or latency. A passing result is a basic citation regression check—not evidence of production-grade RAG quality.
+
+---
+
+## Project structure
+
+```text
+runbook-RAG/
+├── agent.py                 # Corpus loading, retrieval and Groq RAG agent
+├── evaluate.py              # Citation evaluation suite
+├── requirements.txt         # Python dependencies
+├── .env.example             # Environment variable template
+└── runbooks/
+    ├── RB-001_*.md
+    ├── RB-002_*.md
+    ├── RB-003_*.md
+    ├── RB-004_*.md
+    ├── RB-005_*.md
+    ├── RB-006_*.md
+    ├── RB-007_*.md
+    ├── RB-008_*.md
+    ├── RB-009_*.md
+    ├── RB-010_*.md
+    ├── RB-011_*.md
+    └── RB-012_*.md
+```
+
+## Current implementation & boundaries
+
+| Capability | Current implementation |
+|---|---|
+| Runbook format | Markdown files named `RB-*.md` |
+| Chunking | No chunking; one embedding per runbook |
 | Embedding model | `all-MiniLM-L6-v2` |
-| Embedding persistence | In-memory; embeddings are recomputed on startup |
-| Vector search | Brute-force cosine similarity using NumPy |
-| Retrieval count | Top 5 documents |
+| Embedding storage | In-memory; recomputed at startup |
+| Similarity search | Brute-force cosine similarity with NumPy |
+| Retrieval depth | Top 5 documents |
 | LLM provider | Groq |
 | Default LLM | `openai/gpt-oss-120b` |
-| Context length per document | First 800 characters |
-| Citation validation | Cited IDs must be in the retrieved set |
-| Interface | Interactive command-line application |
+| Context budget | First 800 characters per retrieved document |
+| Citation validation | Citation IDs filtered against retrieved IDs |
+| Interface | Interactive CLI |
 
 ### Known limitations
 
-- **Whole-document embeddings:** Long runbooks may contain multiple topics that are not represented well by one embedding.
-- **Truncated context:** Only the first 800 characters of each retrieved document are sent to the LLM. Relevant instructions later in a runbook may be missed.
-- **No persistent index:** All document embeddings are generated again at startup.
-- **No reranking or hybrid search:** Retrieval uses cosine similarity only; there is no keyword/BM25 retrieval or second-stage reranker.
-- **Limited citation verification:** The code validates document IDs, not claim-level evidence or quoted source passages.
-- **Uncalibrated confidence:** Confidence is generated by the LLM rather than calculated from retrieval quality or a validation process.
-- **Small evaluation set:** Five fixed examples are not sufficient to establish general retrieval or answer quality.
-- **No authorization layer:** The current CLI does not implement user authentication, tenant isolation, or document-level access controls.
+| Limitation | Why it matters |
+|---|---|
+| Whole-document embeddings | A single vector may not represent every procedure in a long runbook. |
+| Context truncation | Useful instructions beyond the first 800 characters may not reach the LLM. |
+| No persistent index | Embeddings are recomputed every time the agent starts. |
+| No hybrid retrieval or reranking | Search relies on semantic cosine similarity alone. |
+| Document-level citations only | There is no claim-level evidence or source-span verification. |
+| LLM-generated confidence | Confidence is not independently measured or calibrated. |
+| Small evaluation set | Five examples cannot establish broad retrieval or answer quality. |
+| No authorization layer | No user authentication, tenant isolation, or document-level access controls are implemented. |
 
-## Potential next steps
+---
 
-The following are possible improvements; they are not implemented in the current repository:
+## Roadmap
 
-1. Split runbooks into section-aware chunks and retain document ID, heading, and source metadata.
-2. Persist embeddings in a vector store such as Qdrant, pgvector, or Elasticsearch.
-3. Add hybrid keyword and semantic retrieval, followed by reranking.
-4. Pass complete relevant chunks instead of truncating every document to a fixed character count.
-5. Return source excerpts and section-level citations for each important recommendation.
-6. Add a groundedness check and a clear abstention path when evidence is insufficient.
-7. Expand evaluation with retrieval recall@k, precision@k, answer correctness, faithfulness, and latency measurements.
-8. Add authentication, tenant isolation, audit logging, and document-level permissions before exposing it as a shared service.
-9. Expose the agent through an API for integration with incident-management and observability platforms.
+The items below are **potential improvements**, not features already implemented.
+
+```mermaid
+flowchart LR
+    A["Current POC"] --> B["Section-aware chunking"]
+    B --> C["Persistent vector index"]
+    C --> D["Hybrid retrieval + reranking"]
+    D --> E["Evidence-level citations"]
+    E --> F["Evaluation & groundedness"]
+    F --> G["API + access controls"]
+```
+
+| Priority area | Potential improvement |
+|---|---|
+| Retrieval quality | Section-aware chunking with document, heading, and source metadata |
+| Indexing | Persistent vector store such as Qdrant, pgvector, or Elasticsearch |
+| Search | Hybrid keyword + semantic retrieval, followed by reranking |
+| Context | Pass complete relevant chunks instead of fixed-length document prefixes |
+| Evidence | Return source excerpts and section-level citations |
+| Reliability | Groundedness checks and an abstention path when evidence is insufficient |
+| Evaluation | Recall@k, precision@k, answer correctness, faithfulness, and latency |
+| Enterprise readiness | Authentication, tenant isolation, audit logging, and document permissions |
+| Integration | API interface for incident-management and observability platforms |
+
+---
 
 ## Dependencies
 
-The project currently uses:
+- [Sentence Transformers](https://www.sbert.net/) — text embeddings
+- [Groq Python SDK](https://github.com/groq/groq-python) — LLM requests
+- [NumPy](https://numpy.org/) — vector operations
+- [python-dotenv](https://github.com/theskumar/python-dotenv) — environment configuration
+- [PyTorch](https://pytorch.org/) — Sentence Transformers dependency
 
-- [Sentence Transformers](https://www.sbert.net/) for text embeddings.
-- [Groq Python SDK](https://github.com/groq/groq-python) for LLM requests.
-- [NumPy](https://numpy.org/) for vector operations.
-- [python-dotenv](https://github.com/theskumar/python-dotenv) for local environment configuration.
-- [PyTorch](https://pytorch.org/) as a Sentence Transformers dependency.
+## Add a runbook
 
-## Contributing
+1. Add a Markdown file under `runbooks/`.
+2. Follow the naming convention: `RB-NNN_short-description.md`.
+3. Assign a unique runbook ID in the document title (for example, `RB-013`).
+4. Where applicable, document symptoms, diagnosis, remediation, verification, escalation, and related runbooks.
+5. Add representative questions and expected citation IDs to `evaluate.py`.
 
-When adding a runbook:
-
-1. Create a Markdown file in `runbooks/`.
-2. Name it using the existing convention: `RB-NNN_short-description.md`.
-3. Give it a unique runbook ID in its title (for example, `RB-013`).
-4. Include symptoms, diagnosis, remediation, verification, escalation, and related runbooks where applicable.
-5. Add representative questions and expected citations to `evaluate.py`.
-
-Keep operational commands, thresholds, service names, and escalation details accurate for the environment where the runbook will be used. Review instructions for safety before treating them as executable production guidance.
+Keep commands, thresholds, service names, and escalation details accurate for the target environment. Review operational instructions for safety before using them in production.
 
 ## License
 
-No license file is currently included in this repository. Unless a license is added, the project should not be assumed to grant standard open-source reuse rights.
+No license file is currently included. Until a license is added, do not assume the repository grants standard open-source reuse rights.
+
+---
+
+<div align="center">
+
+**Runbook RAG** · A small foundation for runbook-aware operational assistance.
+
+<sub>Built with Python · Sentence Transformers · Groq</sub>
+
+</div>
